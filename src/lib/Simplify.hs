@@ -184,7 +184,7 @@ simplify c f =
         | otherwise                        -> Finally $ simplify' $ StrongNext x
       Finally (WeakNext x)
         | ss || ln || hf || nf || nd       -> TTrue
-        | otherwise                        -> Finally $ simplify' $ StrongNext x
+        | otherwise                        -> Finally $ simplify' $ WeakNext x
       Finally (Next x)
         | ss || ln || hf                     -> simplify' $ Next $ Finally x
         | nf || nd                          -> simplify' $ Until TTrue $ Next x
