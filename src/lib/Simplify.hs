@@ -248,7 +248,7 @@ simplify c f =
           z      -> simplify' $ Globally z
       Since x (Once y)
         | ss                               -> simplify' (Once y)
-        | otherwise                        -> Since (simplify' x) $ simplify' $ Once x
+        | otherwise                        -> Since (simplify' x) $ simplify' $ Once y
       Finally (Or xs)
         | hf                               -> simplify' $ Or $ map Finally xs
         | nf || nd                          -> simplify' $ Until TTrue $ Or xs
