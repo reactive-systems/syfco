@@ -159,7 +159,7 @@ simplify c f =
         | otherwise                        -> Not $ Implies (simplify' x) $ simplify' y
       Not (Equiv (Not x) y)
         | ss || nnf                         -> simplify' $ Equiv x y
-        | otherwise                        -> Not $ Equiv (simplify' $ Not x) $ simplify' x
+        | otherwise                        -> Not $ Equiv (simplify' $ Not x) $ simplify' y
       Not (Equiv x y)
         | ss || nnf                         -> simplify' $ Equiv x $ Not y
         | otherwise                        -> Not $ Equiv (simplify' x) $ simplify' y
