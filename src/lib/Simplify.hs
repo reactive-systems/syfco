@@ -164,13 +164,14 @@ simplify c f =
         | ss || nnf                         -> simplify' $ Equiv x $ Not y
         | otherwise                        -> Not $ Equiv (simplify' x) $ simplify' y
       Not (Until x y)
+        | nnf && nr                        -> simplify' $ Weak (Not y) $ And [Not x, Not y]
         | (ss || nnf) && not nr                -> simplify' $ Release (Not x) $ Not y
         | otherwise                        -> Not $ Until (simplify' x) $ simplify' y
       Not (Release x y)
         | ss || nr || nnf                    -> Until (simplify' $ Not x) $ simplify' $ Not y
         | otherwise                        -> Not $ Release (simplify' x) $ simplify' y
       Not (Weak x y)
-        | (ss || nw || nnf) && not nr           -> simplify' $ Not $ Release y $ Or [x,y]
+        | ss || nw || nnf || nd            -> simplify' $ Until (Not y) $ And [Not x, Not y]
         | otherwise                        -> Not $ Weak (simplify' x) $ simplify' y
       Not (Since x y)
         | ss || nnf                         -> simplify' $ Triggered (Not x) $ Not y
