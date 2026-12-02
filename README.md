@@ -74,6 +74,9 @@ Hence, for this purpose, you may prefer to use `make`. The makefile
 determines the chosen build method, rebuilds the package, and copies
 the final `syfco` executable to the root directory of the project.
 
+After `make`, run `make test` for the CLI regression tests. They require a shell
+with `ulimit -v`, util-linux `prlimit`, and `timeout` with the `-k` option.
+
 If you still encounter any problems, please inform us via the
 [project bug tracker](https://github.com/reactive-systems/syfco/issues).
 

@@ -10,6 +10,7 @@
 
 module Simplify
     ( simplify
+    , simplifyFor
     ) where
 
 -----------------------------------------------------------------------------
@@ -20,6 +21,11 @@ import Config
 
 import Data.LTL
     ( Formula(..)
+    , applySub
+    )
+
+import Data.Types
+    ( Semantics(..)
     )
 
 import Data.Error
@@ -37,16 +43,32 @@ import Data.Either
 simplify
   :: Configuration -> Formula -> Either Error Formula
 
-simplify c f =
+-- Writers without weak next cannot use a finite end-of-trace test.
+simplify = simplifyFor SemanticsMealy
+
+-- | Select finite semantics only for consumers that can represent weak next.
+simplifyFor
+  :: Semantics -> Configuration -> Formula -> Either Error Formula
+
+simplifyFor semantics c f =
   let
-    f' = simplify' f
+    f' = simplify' $ shrink f
   in
    if f == f' then
      return f
    else
-     simplify c f'
+     simplifyFor semantics c f'
 
   where
+    -- Collapse repeated guards before a negated U or W can duplicate its target.
+    shrink fml = case applySub shrink fml of
+      Until x y | u@(Until z _) <- stripDoubleNot y, x == z -> u
+      Weak x y  | w@(Weak z _)  <- stripDoubleNot y, x == z -> w
+      other -> other
+
+    stripDoubleNot (Not (Not x)) = stripDoubleNot x
+    stripDoubleNot x = x
+
     simplify' fml = case fml of
 
       -- Optimization Rules --
@@ -164,6 +186,13 @@ simplify c f =
         | ss || nnf                         -> simplify' $ Equiv x $ Not y
         | otherwise                        -> Not $ Equiv (simplify' x) $ simplify' y
       Not (Until x y)
+        | nnf && nr && (nw || nd) && finite -> let q = simplify' $ Not y in
+            Until q (And [q, Or [end, simplify' $ Not x]])
+        | nnf && nr && (nw || nd) && (ng || nd) -> case y of
+            FFalse -> TTrue
+            TTrue  -> FFalse
+            _ | x == FFalse || disjunct x y -> simplify' $ Not y
+              | otherwise -> Not $ Until (simplify' x) (simplify' y)
         | nnf && nr                        -> simplify' $ Weak (Not y) $ And [Not x, Not y]
         | (ss || nnf) && not nr                -> simplify' $ Release (Not x) $ Not y
         | otherwise                        -> Not $ Until (simplify' x) $ simplify' y
@@ -191,10 +220,10 @@ simplify c f =
         | nf || nd                          -> simplify' $ Until TTrue $ Next x
         | otherwise                        -> Finally $ simplify' $ Next x
       Next (Finally x)
-        | (hn && not hf) || (lf && not ln && not ss) -> simplify' $ Finally $ Next x
+        | (pushNextTemporal && not hf) || (lf && not ln && not ss) -> simplify' $ Finally $ Next x
         | otherwise                        -> Next $ simplify' $ Finally x
       StrongNext (Finally x)
-        | (hn && not hf) || (lf && not ln && not ss) -> simplify' $ Finally $ StrongNext x
+        | (pushNextTemporal && not hf) || (lf && not ln && not ss) -> simplify' $ Finally $ StrongNext x
         | otherwise                        -> StrongNext $ simplify' $ Finally x
       Next (And xs)
         | hn                               -> simplify' $ And $ map Next xs
@@ -204,10 +233,10 @@ simplify c f =
         | otherwise                        -> Next $ simplify' $ Or xs
       Globally (Next x)
         | ss || ln || hg                     -> simplify' $ Next $ Globally x
-        | ng || nd                          -> simplify' $ Release FFalse $ Next x
+        | ng || nd                          -> withoutGlobally $ Next x
         | otherwise                        -> Globally $ simplify' $ Next x
       Next (Globally x)
-        | (hn && not hg) || (lg && not ln && not ss) -> simplify' $ Globally $ Next x
+        | (pushNextTemporal && not hg) || (lg && not ln && not ss) -> simplify' $ Globally $ Next x
         | otherwise                        -> Next $ simplify' $ Globally x
       Until TTrue x
         | ss || (sw && not nf && not nd)          -> simplify' $ Finally x
@@ -221,7 +250,7 @@ simplify c f =
         | ss || ln                          -> simplify' $ Next $ Until x y
         | otherwise                        -> Until (simplify' $ Next x) $ simplify' $ Next y
       Next (Until x y)
-        | hn                               -> simplify' $ Until (Next x) $ Next y
+        | pushNextTemporal                 -> simplify' $ Until (Next x) $ Next y
         | otherwise                        -> Next $ simplify' $ Until x y
       Release (Next x) (Next y)
         | ss || ln                          -> simplify' $ Next $ Release x y
@@ -229,21 +258,21 @@ simplify c f =
         | nnf                              -> simplify' $ Weak (Next y) $ And [Next x, Next y]
         | otherwise                        -> simplify' $ Not $ Until (Not $ Next x) (Not $ Next y)
       Next (Release x y)
-        | hn                               -> simplify' $ Release (Next x) $ Next y
+        | pushNextTemporal                 -> simplify' $ Release (Next x) $ Next y
         | otherwise                        -> Next $ simplify' $ Release x y
       Weak (Next x) (Next y)
         | ss || ln                          -> simplify' $ Next $ Weak x y
         | nw || nd                          -> simplify' $ Or [Until (Next x) $ Next y, Globally $ Next x]
         | otherwise                        -> Weak (simplify' $ Next x) $ simplify' $ Next y
       Next (Weak x y)
-        | hn                               -> simplify' $ Weak (Next x) $ Next y
+        | pushNextTemporal                 -> simplify' $ Weak (Next x) $ Next y
         | otherwise                        -> Next $ simplify' $ Weak x y
       Until x (Finally y)
         | ss                               -> simplify' $ Finally y
         | otherwise                        -> Until (simplify' x) $ simplify' $ Finally y
       Globally (And xs)
         | hg                               -> simplify' $ And $ map Globally xs
-        | ng || nd                          -> simplify' $ Release FFalse $ And xs
+        | ng || nd                          -> withoutGlobally $ And xs
         | otherwise                        -> case simplify' $ And xs of
           And ys -> Globally $ And ys
           z      -> simplify' $ Globally z
@@ -252,7 +281,7 @@ simplify c f =
         | otherwise                        -> Since (simplify' x) $ simplify' $ Once y
       Finally (Or xs)
         | hf                               -> simplify' $ Or $ map Finally xs
-        | nf || nd                          -> simplify' $ Until TTrue $ Or xs
+        | nf || nd                          -> Until TTrue $ simplify' $ Or xs
         | otherwise                        -> case simplify' $ Or xs of
           Or ys -> Finally $ Or ys
           z     -> simplify' $ Finally z
@@ -354,10 +383,10 @@ simplify c f =
       -- pass through
 
       Finally x
-        | nf || nd                          -> simplify' $ Until TTrue x
+        | nf || nd                          -> Until TTrue $ simplify' x
         | otherwise                        -> Finally $ simplify' x
       Globally x
-        | ng || nd                          -> simplify' $ Release FFalse x
+        | ng || nd                          -> withoutGlobally x
         | otherwise                        -> Globally $ simplify' x
       Historically x
         | nd                               -> simplify' $ Triggered FFalse x
@@ -390,11 +419,29 @@ simplify c f =
       FFalse                               -> FFalse
       TTrue                                -> TTrue
 
+    -- Return the lowered root directly to avoid immediate resugaring by `simplify'`.
+    withoutGlobally x
+      | not nr                            = Release FFalse a
+      | not (nw || nd) && (nnf || finite) = Weak a FFalse
+      | finite                            = Until a (And [end, a])
+      | otherwise                         = Not $ Until TTrue $ simplify' $ Not x
+      where a = simplify' x
+
+    -- Weak next of false holds exactly at the last position.
+    end = WeakNext FFalse
+
+    -- Strong simplification pulls next back across temporal operators.
+    pushNextTemporal = hn && not (ss || ln)
+    finite = semantics `elem` [SemanticsFiniteMealy, SemanticsFiniteMoore]
+
     fAnd fml = case fml of
       And x -> x
       _     -> [fml]
 
     warpAnd = concatMap fAnd
+
+    disjunct x y@(Or ys) = x == y || any (disjunct x) ys
+    disjunct x y         = x == y
 
     fOr fml = case fml of
       Or x -> x
