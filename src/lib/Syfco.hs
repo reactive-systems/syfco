@@ -96,7 +96,7 @@ import Writer.Utils
   )
 
 import Simplify
-  ( simplify
+  ( simplifyFor
   )
 
 import Data.Specification
@@ -194,6 +194,6 @@ applyF
 
 applyF c s = do
   (es,ss,rs,as,is,gs) <- eval c s
-  merge es ss rs as is gs >>= simplify c
+  merge es ss rs as is gs >>= simplifyFor (semantics s) c
 
 -----------------------------------------------------------------------------

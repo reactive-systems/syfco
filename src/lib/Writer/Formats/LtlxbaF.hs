@@ -64,7 +64,7 @@ writeFormat c s = do
   checkSpinIdentifiers "ltlxba-fin" (quoteMode c) $
     es ++ ss ++ rs ++ as ++ is ++ gs
   fml0 <- merge es ss rs as is gs
-  fml1 <- simplify (adjust c opConfig) fml0
+  fml1 <- simplifyFor (semantics s) (adjust c opConfig) fml0
 
   printFormula opConfig (outputMode c) (quoteMode c) fml1
 
